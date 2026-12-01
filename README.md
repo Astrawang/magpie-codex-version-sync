@@ -1,4 +1,4 @@
-# Codex Version Sync 0.1.1 (实验版 / Experimental)
+# Codex Version Sync 0.1.2 (实验版 / Experimental)
 
 仅面向 Linux Docker x64/arm64。会从 OpenAI 官方 GitHub Releases 下载实际 Codex CLI 二进制，验证 GitHub SHA-256（失败时切换官方 npm Registry 并验证 SHA-512）、版本，再放入 ~/.local/share/magpie-codex-version-sync/codex，并建立 ~/.local/bin/codex 符号链接。不会写 auth.json、models_cache.json 或 Magpie 内部配置。首次启用会自动下载并执行官方二进制的 --version，请确认信任该来源。无需 Node/npm，使用 Magpie 自己的 Bun；需要容器有 tar、网络和 HOME 写权限。每 6 小时检查一次仅在 Bun 插件宿主存活时生效，宿主按需启动；打开插件页面可尝试唤醒宿主。不是独立守护进程。
 
@@ -44,7 +44,13 @@ To uninstall, disable the plugin first and ensure no synchronization is running.
 
 已安装的用户：在宿主机原克隆目录执行 `git pull --ff-only`，再将更新后的 `index.mjs`、`package.json`、`page.html`、`README.md` 复制到原容器插件目录。在网页重新加载插件；如果宿主仍运行旧代码，可重启容器。实际加载位置取决于 Magpie 的安装方式。日志会区分 GitHub 与 npm 失败，以及 GitHub 剩余限额（若返回）。npm 备用流程未经过实际容器下载测试。
 
+## Troubleshooting / 排查
+
+v0.1.2 logs module loaded, plugin hook invoked, sync started, lock state, request and response, download completion and version verification. If no v0.1.2 module loaded log appears, check the installed package path/version and whether the host has started. A lock-exists log is not proof of a stale lock; do not delete it while a sync may be running. Metadata requests time out after 20 seconds; downloads after 180 seconds. The diagnostic changes are not integration-tested.
+
 ## Changelog
+
+- 0.1.2: Startup and per-stage diagnostics, lock visibility and shorter metadata request timeout.
 
 - 0.1.1: Official npm registry fallback, SHA-512 verification, endpoint-aware HTTP errors and bounded archive downloads.
 
