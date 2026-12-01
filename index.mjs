@@ -3,7 +3,9 @@ import { constants } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, dirname, resolve } from 'node:path';
 
-const VERSION = '0.2.0';
+import { startService } from './service.mjs';
+
+const VERSION = '0.2.1';
 const REGISTRY = 'https://registry.npmjs.org/@openai%2fcodex/latest';
 const INTERVAL = 6 * 60 * 60 * 1000;
 const log = (...args) => console.log('[codex-sync]', ...args);
@@ -59,26 +61,42 @@ async function latestVersion(fetcher = fetch) {
   if (data.name !== '@openai/codex' || !stable(data.version)) throw Error('Invalid official npm stable metadata');
   return data.version;
 }
+const state = { pluginVersion: VERSION, cachedVersion: null, latestVersion: null, status: 'idle', lastCheckedAt: null, lastSuccessAt: null, error: null };
+const getStatus = () => ({ ...state });
 async function sync() {
   const path = cachePath();
+  const before = await inspect(path);
+  state.cachedVersion = before.kind === 'version-only' ? before.value : null;
   log('checking npm latest; cache:', path);
   const latest = await latestVersion();
+  state.latestVersion = latest;
   log('npm latest', latest);
   const result = await updateCache(path, latest);
   if (result.status === 'protected') log('skipped: existing real or unrecognized cache is protected');
   else if (result.status === 'changed') log('skipped: cache changed during sync');
   else if (result.status === 'current') log('already current', result.version);
   else log('synced client_version', result.previous ?? '(new)', '->', result.version);
+  if (result.version) state.cachedVersion = result.version;
+  else if (result.status === 'protected' || result.status === 'changed') state.cachedVersion = null;
+  state.status = result.status;
+  if (result.status === 'updated' || result.status === 'current') state.lastSuccessAt = new Date().toISOString();
   log('done:', result.status, '; refresh provider models after Magpie version cache expires');
   return result;
 }
-let timer, active;
+let timer, active, server;
 function run() {
-  if (!active) active = sync().catch(e => log('sync failed:', e.message)).finally(() => { active = undefined; });
+  if (!active) {
+    state.status = 'running'; state.error = null;
+    active = sync().catch(e => { state.status = 'error'; state.error = String(e.message ?? e); log('sync failed:', state.error); }).finally(() => { state.lastCheckedAt = new Date().toISOString(); active = undefined; });
+  }
   return active;
 }
 log('v' + VERSION + ' module loaded; no CLI downloads');
-export const CodexVersionSync = async () => {
+export const CodexVersionSync = async (_input, options = {}) => {
+  if (!server) {
+    try { server = startService(Number(options?.port ?? 39417), getStatus, run); log('status service ready on loopback', server.port); }
+    catch (e) { log('status service failed:', e.message); }
+  }
   if (!timer) {
     void run();
     timer = setInterval(() => { void run(); }, INTERVAL);
