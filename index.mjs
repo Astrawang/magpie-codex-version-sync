@@ -17,9 +17,14 @@ function cmp(a,b) { const x=a.split('.').map(Number),y=b.split('.').map(Number);
 async function stat(p) { try { return await lstat(p); } catch(e) { if(e.code==='ENOENT') return null; throw e; } }
 async function detected(p) { try { const {stdout}=await exec(p,['--version'],{timeout:10000}); return /\b(\d+\.\d+\.\d+)\b/.exec(stdout)?.[1] ?? null; } catch { return null; } }
 const REGISTRY='https://registry.npmjs.org';
+const log=(...args)=>console.log('[codex-sync]',...args);
+log('v0.1.2 module loaded');
 async function request(url, accept) {
   const u=new URL(url);
-  const r=await fetch(url,{headers:{'User-Agent':'magpie-codex-version-sync/0.1.1','Accept':accept},signal:AbortSignal.timeout(180000)});
+  log('request',u.hostname+u.pathname);
+  const timeout=accept==='application/octet-stream'?180000:20000;
+  const r=await fetch(url,{headers:{'User-Agent':'magpie-codex-version-sync/0.1.2','Accept':accept},signal:AbortSignal.timeout(timeout)});
+  log('response',u.hostname,r.status);
   if(!r.ok) {
     const remaining=r.headers.get('x-ratelimit-remaining');
     const retry=r.headers.get('retry-after');
@@ -40,6 +45,7 @@ async function downloadBytes(url) {
       if(length>LIMIT) throw Error('Archive exceeds size limit');
       chunks.push(Buffer.from(value));
     }
+    log('download complete',length,'bytes');
     return Buffer.concat(chunks,length);
   } finally { await reader.cancel().catch(()=>{}); }
 }
@@ -47,6 +53,7 @@ async function githubSource(current,member) {
   const release=await (await request(API,'application/vnd.github+json')).json();
   const latest=version(release.tag_name);
   if(!latest || release.prerelease || release.draft) throw Error('No stable GitHub release');
+  log('GitHub latest',latest);
   if(current && cmp(current,latest)>=0) return {latest};
   const asset=release.assets?.find(x=>x.name===`${member}.tar.gz`);
   if(!asset || !/^sha256:[a-f0-9]{64}$/i.test(asset.digest??'') || !Number.isSafeInteger(asset.size) || asset.size<=0 || asset.size>LIMIT) throw Error('GitHub asset or verified SHA-256 unavailable');
@@ -60,6 +67,7 @@ async function npmSource(current,member) {
   const top=await (await request(REGISTRY+'/@openai%2fcodex/latest','application/json')).json();
   const latest=version(top.version);
   if(top.name!=='@openai/codex'||!latest||top.version!==latest) throw Error('Invalid npm stable release');
+  log('npm latest',latest);
   if(current && cmp(current,latest)>=0) return {latest};
   const platform='linux-'+process.arch;
   const alias='@openai/codex-'+platform;
@@ -82,16 +90,18 @@ async function npmSource(current,member) {
   return {latest,bytes,members:[`package/vendor/${triple}/bin/codex`,`package/vendor/${triple}/codex/codex`,`package/vendor/${triple}/codex`],source:'npm'};
 }
 async function sync() {
+  log('sync started',process.platform,process.arch,'HOME='+homedir());
   if(process.platform!=='linux'||!['x64','arm64'].includes(process.arch)) throw Error('Only Linux x64/arm64 supported');
   await mkdir(ROOT,{recursive:true,mode:0o700});
   await mkdir(join(homedir(),'.local','bin'),{recursive:true});
   const lock=join(ROOT,'sync.lock');
-  try { await mkdir(lock); } catch(e) { if(e.code==='EEXIST') return; throw e; }
+  try { await mkdir(lock); } catch(e) { if(e.code==='EEXIST') { log('sync skipped: lock exists',lock,'(another sync may be running or a previous process stopped unexpectedly)'); return; } throw e; }
   let tmp;
   try {
     const existing=await stat(BIN);
     if(existing && (!existing.isSymbolicLink() || await readlink(BIN)!==MANAGED)) { console.log('[codex-sync] existing unmanaged Codex; no changes'); return; }
     const current=await detected(MANAGED);
+    log('managed Codex version:',current??'not installed');
     const member=`codex-${process.arch==='x64'?'x86_64':'aarch64'}-unknown-linux-musl`;
     let artifact;
     try { artifact=await githubSource(current,member); }
@@ -100,6 +110,7 @@ async function sync() {
       artifact=await npmSource(current,member);
     }
     const {latest,bytes,members,source}=artifact;
+    log('source result',source??'already current',latest);
     if(!bytes) {
       if(!existing) await symlink(MANAGED,BIN);
       console.log(`[codex-sync] current ${current}`); return;
@@ -113,6 +124,7 @@ async function sync() {
     if(!selected) throw Error('Expected Codex binary not found in '+source+' archive');
     const {stdout}=await exec('tar',['-xOzf',archive,selected],{encoding:'buffer',maxBuffer:LIMIT,timeout:60000});
     await writeFile(candidate,stdout,{mode:0o700}); await chmod(candidate,0o700);
+    log('checking downloaded executable');
     if(await detected(candidate)!==latest) throw Error('Binary version mismatch');
     // Do not replace any pre-existing unrelated executable, including races.
     if(!existing) await symlink(MANAGED,BIN);
@@ -123,9 +135,11 @@ async function sync() {
 }
 let timer;
 export const CodexVersionSync = async () => {
+  log('plugin hook invoked');
   if(!timer) {
-    const run=()=>sync().catch(e=>console.error('[codex-sync]',e.message));
+    const run=()=>sync().catch(e=>console.error('[codex-sync] sync failed:',e.message));
     void run(); timer=setInterval(run,INTERVAL); timer.unref?.();
+    log('periodic sync scheduled; host must remain alive');
   }
   return {};
 };
