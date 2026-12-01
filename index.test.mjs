@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { _internal as lib } from './index.mjs';
 async function fixture(fn) {
-  const dir = await mkdtemp(join(tmpdir(), 'codex-lite-test-'));
+  const dir = await mkdtemp(join(tmpdir(), 'codex-sync-test-'));
   try { await fn(join(dir, 'models_cache.json'), dir); }
   finally { await rm(dir, { recursive: true, force: true }); }
 }
