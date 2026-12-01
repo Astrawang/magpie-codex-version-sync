@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, writeFile, lstat, readlink, symlink, rename, chmod, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, writeFile, lstat, readlink, symlink, rename, chmod, rm } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
@@ -16,7 +16,71 @@ function version(s) { return semver.exec(s)?.[1] ?? null; }
 function cmp(a,b) { const x=a.split('.').map(Number),y=b.split('.').map(Number); for(let i=0;i<3;i++) if(x[i]!==y[i]) return x[i]-y[i]; return 0; }
 async function stat(p) { try { return await lstat(p); } catch(e) { if(e.code==='ENOENT') return null; throw e; } }
 async function detected(p) { try { const {stdout}=await exec(p,['--version'],{timeout:10000}); return /\b(\d+\.\d+\.\d+)\b/.exec(stdout)?.[1] ?? null; } catch { return null; } }
-async function request(url, accept) { const r=await fetch(url,{headers:{'User-Agent':'magpie-codex-version-sync/0.1.0','Accept':accept},signal:AbortSignal.timeout(180000)}); if(!r.ok) throw Error(`HTTP ${r.status}`); return r; }
+const REGISTRY='https://registry.npmjs.org';
+async function request(url, accept) {
+  const u=new URL(url);
+  const r=await fetch(url,{headers:{'User-Agent':'magpie-codex-version-sync/0.1.1','Accept':accept},signal:AbortSignal.timeout(180000)});
+  if(!r.ok) {
+    const remaining=r.headers.get('x-ratelimit-remaining');
+    const retry=r.headers.get('retry-after');
+    await r.body?.cancel().catch(()=>{});
+    throw Error(`${u.hostname}${u.pathname}: HTTP ${r.status}${remaining===null?'':'; rate-limit remaining='+remaining}${retry===null?'':'; retry-after='+retry}`);
+  }
+  return r;
+}
+async function downloadBytes(url) {
+  const response=await request(url,'application/octet-stream');
+  const reader=response.body.getReader();
+  let length=0; const chunks=[];
+  try {
+    for (;;) {
+      const {done,value}=await reader.read();
+      if(done) break;
+      length+=value.length;
+      if(length>LIMIT) throw Error('Archive exceeds size limit');
+      chunks.push(Buffer.from(value));
+    }
+    return Buffer.concat(chunks,length);
+  } finally { await reader.cancel().catch(()=>{}); }
+}
+async function githubSource(current,member) {
+  const release=await (await request(API,'application/vnd.github+json')).json();
+  const latest=version(release.tag_name);
+  if(!latest || release.prerelease || release.draft) throw Error('No stable GitHub release');
+  if(current && cmp(current,latest)>=0) return {latest};
+  const asset=release.assets?.find(x=>x.name===`${member}.tar.gz`);
+  if(!asset || !/^sha256:[a-f0-9]{64}$/i.test(asset.digest??'') || !Number.isSafeInteger(asset.size) || asset.size<=0 || asset.size>LIMIT) throw Error('GitHub asset or verified SHA-256 unavailable');
+  const expected=`https://github.com/openai/codex/releases/download/${release.tag_name}/${asset.name}`;
+  if(asset.browser_download_url!==expected) throw Error('Unexpected GitHub release URL');
+  const bytes=await downloadBytes(expected);
+  if(bytes.length!==asset.size || createHash('sha256').update(bytes).digest('hex')!==asset.digest.slice(7).toLowerCase()) throw Error('GitHub archive checksum mismatch');
+  return {latest,bytes,members:[member],source:'GitHub'};
+}
+async function npmSource(current,member) {
+  const top=await (await request(REGISTRY+'/@openai%2fcodex/latest','application/json')).json();
+  const latest=version(top.version);
+  if(top.name!=='@openai/codex'||!latest||top.version!==latest) throw Error('Invalid npm stable release');
+  if(current && cmp(current,latest)>=0) return {latest};
+  const platform='linux-'+process.arch;
+  const alias='@openai/codex-'+platform;
+  const dep=top.optionalDependencies?.[alias];
+  let pkg,ver;
+  if(dep==='npm:@openai/codex@'+latest+'-'+platform) { pkg='@openai/codex'; ver=latest+'-'+platform; }
+  else if(dep===latest || dep==='npm:'+alias+'@'+latest) { pkg=alias; ver=latest; }
+  else if(dep==='npm:'+alias+'@'+latest+'-'+platform || dep===latest+'-'+platform) { pkg=alias; ver=latest+'-'+platform; }
+  else throw Error('Unsupported official npm platform dependency');
+  const meta=await (await request(REGISTRY+'/'+pkg.replace('/','%2f')+'/'+ver,'application/json')).json();
+  if(meta.name!==pkg || meta.version!==ver) throw Error('npm package identity mismatch');
+  const integrity=meta.dist?.integrity;
+  if(typeof integrity!=='string'||!/^sha512-[A-Za-z0-9+/]{86}==$/.test(integrity)) throw Error('npm SHA-512 integrity unavailable');
+  const url=new URL(meta.dist.tarball);
+  const basename=pkg.split('/')[1];
+  if(url.origin!==REGISTRY||url.pathname!==`/${pkg}/-/${basename}-${ver}.tgz`||url.username||url.password||url.search||url.hash) throw Error('Unexpected npm tarball URL');
+  const bytes=await downloadBytes(url.href);
+  if('sha512-'+createHash('sha512').update(bytes).digest('base64')!==integrity) throw Error('npm archive checksum mismatch');
+  const triple=member.slice('codex-'.length);
+  return {latest,bytes,members:[`package/vendor/${triple}/bin/codex`,`package/vendor/${triple}/codex/codex`,`package/vendor/${triple}/codex`],source:'npm'};
+}
 async function sync() {
   if(process.platform!=='linux'||!['x64','arm64'].includes(process.arch)) throw Error('Only Linux x64/arm64 supported');
   await mkdir(ROOT,{recursive:true,mode:0o700});
@@ -27,32 +91,34 @@ async function sync() {
   try {
     const existing=await stat(BIN);
     if(existing && (!existing.isSymbolicLink() || await readlink(BIN)!==MANAGED)) { console.log('[codex-sync] existing unmanaged Codex; no changes'); return; }
-    const r=await request(API,'application/vnd.github+json');
-    const release=await r.json();
-    const latest=version(release.tag_name);
-    if(!latest || release.prerelease || release.draft) throw Error('No stable release');
     const current=await detected(MANAGED);
-    if(current && cmp(current,latest)>=0) { if(!existing) await symlink(MANAGED,BIN); console.log(`[codex-sync] current ${current}`); return; }
     const member=`codex-${process.arch==='x64'?'x86_64':'aarch64'}-unknown-linux-musl`;
-    const asset=release.assets?.find(x=>x.name===`${member}.tar.gz`);
-    if(!asset || !/^sha256:[a-f0-9]{64}$/i.test(asset.digest??'') || !Number.isSafeInteger(asset.size) || asset.size<=0 || asset.size>LIMIT) throw Error('Asset or verified SHA-256 unavailable');
-    const expected=`https://github.com/openai/codex/releases/download/${release.tag_name}/${asset.name}`;
-    if(asset.browser_download_url!==expected) throw Error('Unexpected release URL');
-    const download=await request(expected,'application/octet-stream');
-    const bytes=Buffer.from(await download.arrayBuffer());
-    if(bytes.length!==asset.size || createHash('sha256').update(bytes).digest('hex')!==asset.digest.slice(7).toLowerCase()) throw Error('Archive checksum mismatch');
+    let artifact;
+    try { artifact=await githubSource(current,member); }
+    catch(e) {
+      console.warn('[codex-sync] GitHub source failed:',e.message,'; trying official npm registry');
+      artifact=await npmSource(current,member);
+    }
+    const {latest,bytes,members,source}=artifact;
+    if(!bytes) {
+      if(!existing) await symlink(MANAGED,BIN);
+      console.log(`[codex-sync] current ${current}`); return;
+    }
     tmp=await mkdtemp(join(ROOT,'stage-'));
     const archive=join(tmp,'asset.tar.gz'), candidate=join(tmp,'codex');
     await writeFile(archive,bytes,{mode:0o600});
-    // Extract only the expected named member, to stdout; never unpack paths from archive.
-    const {stdout}=await exec('tar',['-xOzf',archive,member],{encoding:'buffer',maxBuffer:LIMIT,timeout:60000});
+    // Only extract an expected binary member, never arbitrary archive paths.
+    const listing=(await exec('tar',['-tzf',archive],{maxBuffer:4*1024*1024,timeout:60000})).stdout.split(/\r?\n/);
+    const selected=members.find(m=>listing.filter(x=>x===m).length===1);
+    if(!selected) throw Error('Expected Codex binary not found in '+source+' archive');
+    const {stdout}=await exec('tar',['-xOzf',archive,selected],{encoding:'buffer',maxBuffer:LIMIT,timeout:60000});
     await writeFile(candidate,stdout,{mode:0o700}); await chmod(candidate,0o700);
     if(await detected(candidate)!==latest) throw Error('Binary version mismatch');
     // Do not replace any pre-existing unrelated executable, including races.
     if(!existing) await symlink(MANAGED,BIN);
     else if(!(await stat(BIN))?.isSymbolicLink() || await readlink(BIN)!==MANAGED) throw Error('Codex link changed');
     try { await rename(candidate,MANAGED); } catch(e) { if(!existing && (await stat(BIN))?.isSymbolicLink() && await readlink(BIN)===MANAGED) await rm(BIN); throw e; }
-    console.log(`[codex-sync] installed ${latest}; refresh Magpie models after version cache expires`);
+    console.log(`[codex-sync] installed ${latest} via ${source}; refresh Magpie models after version cache expires`);
   } finally { if(tmp) await rm(tmp,{recursive:true,force:true}); await rm(lock,{recursive:true,force:true}); }
 }
 let timer;
