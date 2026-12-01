@@ -37,7 +37,7 @@ async function updateCache(path, latest) {
   if (before.kind === 'protected') return { status: 'protected' };
   if (before.kind === 'version-only' && compare(before.value, latest) >= 0) return { status: 'current', version: before.value };
   await mkdir(dirname(path), { recursive: true, mode: 0o700 });
-  const tmp = await mkdtemp(join(dirname(path), '.codex-sync-lite-'));
+  const tmp = await mkdtemp(join(dirname(path), '.codex-sync-'));
   const candidate = join(tmp, 'cache.json');
   try {
     await writeFile(candidate, JSON.stringify({ client_version: latest }) + '\n', { flag: 'wx', mode: 0o600 });
@@ -77,7 +77,7 @@ function run() {
   if (!active) active = sync().catch(e => log('sync failed:', e.message)).finally(() => { active = undefined; });
   return active;
 }
-log('v' + VERSION + ' Lite module loaded; no CLI downloads');
+log('v' + VERSION + ' module loaded; no CLI downloads');
 export const CodexVersionSync = async () => {
   if (!timer) {
     void run();
