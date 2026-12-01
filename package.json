@@ -1,11 +1,11 @@
 {
   "name": "magpie-codex-version-sync",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "type": "module",
   "main": "./index.mjs",
   "description": "Fix stale Codex model lists in Magpie Docker deployments by synchronizing client version metadata.",
   "scripts": {
-    "test": "node --test index.test.mjs"
+    "test": "node --test index.test.mjs service.test.mjs"
   },
   "magpie": {
     "page": {
@@ -13,7 +13,14 @@
       "titles": {
         "zh": "Codex 版本同步"
       },
-      "file": "./page.html"
+      "file": "./page.html",
+      "service": {
+        "port": 39417,
+        "option": "port"
+      }
+    },
+    "options": {
+      "port": 39417
     }
   }
 }
