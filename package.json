@@ -1,1 +1,16 @@
-{"name":"magpie-codex-version-sync","version":"0.1.0","type":"module","main":"./index.mjs","description":"Sync official Codex CLI for Magpie on Linux Docker","magpie":{"page":{"title":"Codex Version Sync","titles":{"zh":"Codex 版本同步"},"file":"./page.html"}}}
+{
+  "name": "magpie-codex-version-sync",
+  "version": "0.1.1",
+  "type": "module",
+  "main": "./index.mjs",
+  "description": "Sync official Codex CLI for Magpie on Linux Docker",
+  "magpie": {
+    "page": {
+      "title": "Codex Version Sync",
+      "titles": {
+        "zh": "Codex 版本同步"
+      },
+      "file": "./page.html"
+    }
+  }
+}
