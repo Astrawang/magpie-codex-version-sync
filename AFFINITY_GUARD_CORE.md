@@ -20,6 +20,12 @@ Sources:
 - https://github.com/yetone/magpie/blob/main/internal/middleware/account.go
 - https://github.com/yetone/magpie/blob/main/internal/routes/routes.go
 
+## Existing upstream workaround: Stays Strict
+
+The latest upstream Magpie already implements **AffinityStrict** for an established conversation. In a group, `magpie group set <id> stays=strict` will keep that conversation on its previously responding account even if resting or quota-limited, returning errors instead of normal account failover. This can immediately prevent *many* unwanted account switches during a VPN outage without any plugin. See `internal/provider/group.go`, `internal/gateway/affinity.go` and `internal/cli/groups_cli.go` upstream.
+
+**Trade-off:** Strict also declines failover on genuine account exhaustion or limit; provider safety refusals have an explicit exception. The requested **conditional** rule (preserve on transport failure, switch on confirmed account exhaustion) still needs a pre-failover core policy point. This patch proposal is for that conditional behavior, not for the strict workaround.
+
 ## Proposed Magpie core hook
 
 Add a synchronous, **pre-failover** policy point inside the candidate transport error handling path, before either account rest or session affinity mutation.
