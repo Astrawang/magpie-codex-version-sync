@@ -1,11 +1,11 @@
 {
   "name": "magpie-codex-version-sync",
-  "version": "0.2.1",
+  "version": "0.2.3",
   "type": "module",
   "main": "./index.mjs",
-  "description": "Fix stale Codex model lists in Magpie Docker deployments by synchronizing client version metadata.",
+  "description": "Synchronize Codex version metadata and provide read-only transport-failure diagnostics for Magpie.",
   "scripts": {
-    "test": "node --test index.test.mjs service.test.mjs"
+    "test": "node --test *.test.mjs"
   },
   "magpie": {
     "page": {
@@ -20,7 +20,14 @@
       }
     },
     "options": {
-      "port": 39417
-    }
+      "port": 39417,
+      "affinityDiagnostics": true,
+      "affinityNetworkOnly": false,
+      "affinityLogWindowMs": 60000,
+      "affinityLogEvery": 10,
+      "dynamicAffinity": false,
+      "affinityAdminURL": "http://127.0.0.1:3425"
+    },
+    "middleware": "./affinity-guard.gateway.mjs"
   }
 }

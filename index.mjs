@@ -5,7 +5,8 @@ import { join, dirname, resolve } from 'node:path';
 
 import { startService } from './service.mjs';
 
-const VERSION = '0.2.1';
+import { createController } from './dynamic-affinity.mjs';
+const VERSION = '0.2.3';
 const REGISTRY = 'https://registry.npmjs.org/@openai%2fcodex/latest';
 const INTERVAL = 6 * 60 * 60 * 1000;
 const log = (...args) => console.log('[codex-sync]', ...args);
@@ -83,7 +84,7 @@ async function sync() {
   log('done:', result.status, '; refresh provider models after Magpie version cache expires');
   return result;
 }
-let timer, active, server;
+let timer, active, server, affinityTimer;
 function run() {
   if (!active) {
     state.status = 'running'; state.error = null;
@@ -93,6 +94,14 @@ function run() {
 }
 log('v' + VERSION + ' module loaded; no CLI downloads');
 export const CodexVersionSync = async (_input, options = {}) => {
+  if (!affinityTimer && options.dynamicAffinity === true) {
+    try {
+      const controller = createController({base:options.affinityAdminURL,key:process.env.MAGPIE_AFFINITY_ADMIN_KEY,log});
+      void controller.tick();
+      affinityTimer=setInterval(()=>{void controller.tick();},15000);
+      affinityTimer.unref?.();
+    } catch { log('dynamic affinity not started: explicit loopback admin URL and environment key required'); }
+  }
   if (!server) {
     try { server = startService(Number(options?.port ?? 39417), getStatus, run); log('status service ready on loopback', server.port); }
     catch (e) { log('status service failed:', e.message); }

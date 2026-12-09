@@ -1,4 +1,4 @@
-# Codex Version Sync
+# Codex Version Sync + Affinity Guard Diagnostics
 
 修复 Magpie Docker 部署中因 Codex 客户端版本信息滞后导致的新模型不显示、模型列表无法及时更新的问题。
 
@@ -26,7 +26,7 @@ Magpie v0.1.4348 会读取 `$CODEX_HOME/models_cache.json`（未设置 CODEX_HOM
 
 ## 安装 / 更新
 
-已有用户：先停用 v0.1.x，确认旧后台下载停止，通过原插件安装方式更新至 v0.2.1 并重新加载。若通过本地目录安装，执行 git pull --ff-only 后将更新后的整个插件目录（包括新增 service.mjs 和 page.js）复制至实际插件目录，再重新加载。
+已有用户：先停用 v0.1.x，确认旧后台下载停止，通过原插件安装方式更新至 v0.2.2 并重新加载。若通过本地目录安装，执行 git pull --ff-only 后将更新后的整个插件目录（包括新增 service.mjs 和 page.js）复制至实际插件目录，再重新加载。
 
 新用户：克隆仓库，将目录复制到 Magpie 容器内（例如 /config/codex-version-sync），在 Magpie 插件管理中按本地目录安装。路径及容器名称以实际部署为准。
 
@@ -65,9 +65,37 @@ Fixes stale Codex model lists caused by outdated client-version metadata in dedi
 
 For Magpie v0.1.4348; this is a compatibility workaround, not a real model cache or an official configuration API. Do not share the cache directory with an actual Codex CLI. Existing caches with model data or extra fields are left untouched during normal use. No entitlement changes, automatic provider refresh, or guaranteed protocol compatibility. Checks on plugin startup and every six hours while the host remains active. Reload using your existing installation method and inspect the logs above.
 
+## 不用插件即可先保护会话：Stays = Strict
+
+最新 Magpie 已有 **Stays: Strict（严格）**。按 [Magpie 官方 group CLI](https://github.com/yetone/magpie/blob/main/internal/cli/groups_cli.go) 的定义，它会把已建立的会话固定在之前回答的账号或密钥上，即使该账号休眠、用尽额度、超过用量上限，仍不会为了这些原因迁移到其他账号，而是把错误返回客户端。可在**路由组**编辑界面将 Stays/保持方式设为 Strict/严格；也可对**已有路由组**运行：
+
+```bash
+magpie group set <group-id> stays=strict
+```
+
+务必换成实际 group ID；当你直接使用 Codex 订阅的供应商而非路由组时，要核对供应商自己的 Affinity/Stays 设置，并在实际会话中验证。该配置不是“只在 VPN 断网时保护”：**真实额度耗尽也不会自动切换**，还可能出现供应商安全拒绝时的例外（[源码说明](https://github.com/yetone/magpie/blob/main/internal/provider/group.go)）。不会让断开的网络自动恢复、也不能保证已过期的服务器端缓存仍然命中。需要“网络异常才固定、真实账号失败才自动切号”的策略，仍需核心级故障分类扩展。
+
+## 网络故障诊断（v0.2.2，实验性，只读）
+
+新增 `affinity-guard.gateway.mjs`，通过 Magpie Gateway Middleware 的 `onUsage(row, options)` 观察用量记录中可用的 HTTP 状态和错误类型，把 502/503/504、EOF、超时、连接重置等标记为 **疑似传输/上游问题**；401/403、429、额度耗尽等分别归类。日志以 `[affinity-guard] diagnostic only:` 开头，默认每个 provider/model/错误类别每分钟首次及每 10 次输出一次，避免持续刷屏，不记录原始错误文本、会话、提示词和账号密钥。
+
+**重要：这是诊断阶段，并非已经实现账号亲和保护。** Magpie 当前公开的 Gateway Middleware `onAccount` 只能跳过候选账号，`strategies` 只能排序；`onUsage` 在请求完成后异步收到脱敏统计记录，无法获取 session id 或阻止已有的账号失败熔断与故障转移。因此本插件**不会阻止切换账号、不会保留/恢复 Session Affinity 映射，也不能保证缓存命中**。根治需要 Magpie 核心额外开放失败策略接口，或另行维护上游源码补丁；见 [亲和保护核心改造设计](AFFINITY_GUARD_CORE.md)。
+
+此插件仍保留原有版本同步和网页功能。安装更新后，在 Magpie 插件列表检查此插件是否显示 middleware 已加载，并确认上游内置的 middleware 插件已启用；失败日志可通过 `docker logs` 检查。如需关闭诊断，在插件选项中设置 `affinityDiagnostics: false`（不会影响版本同步）。`affinityNetworkOnly: true` 可只输出疑似传输异常。默认配置为 `affinityLogWindowMs: 60000`、`affinityLogEvery: 10`。插件 `magpie.options` 值是安装编辑器示例，实际生效值取决于 Magpie 的 plugins.json。
+
+需要最新版 Magpie Gateway Middleware / onUsage 接口；旧版（如文中历史验证使用的 v0.1.4348）可能不支持。此功能尚未进行真实 VPN 断线场景的 Magpie 集成验证。
+
 ## Changelog
+
+- 0.2.2: Add read-only gateway transport failure diagnostics and core-change design. **Does not modify account failover.**
 
 - 0.2.1: Live status page, manual sync, timestamps and loopback-only status service.
 
 - 0.2.0: Replace CLI downloads with client-version metadata synchronization; add cache protection and offline tests.
 - 0.1.x: Original CLI download implementation, now superseded.
+
+## v0.2.3 动态 Strict 实验功能（默认关闭）
+
+仅适合两个启用的 Codex 账号、单会话实验。设置插件选项 `dynamicAffinity: true` 和实际本地管理地址 `affinityAdminURL: http://127.0.0.1:3425`，在插件宿主环境设置 `MAGPIE_AFFINITY_ADMIN_KEY`（有管理权限的 gateway key，不要提交到仓库）。使用官方 /v1/magpie/admin API。每 15 秒检查一次，默认严格；只有当前登录账号的两分钟内额度快照明确达到 100%，且另一个账号有额度，才临时切换为 session 模式约 5 秒，然后恢复 strict。每个耗尽窗口只尝试一次。未知、过期、延迟或错误额度不触发解除。不会主动发送模型请求或重放请求。
+
+**限制：** 登录账号不等于每个会话绑定的账号；无法确认迁移成功，窗口内所有会话均可能切换；网络可能在窗口中断开；宿主退出或管理接口故障可能使 session 模式残留。关闭插件后请手动检查并恢复 Strict。仅在明确接受这些风险后启用。未在真实 Magpie 环境验证，不是完整的条件式 Strict。不会修改登录自动切换设置。插件启动后会接管 Codex 供应商的亲和设置，不适用于路由组。管理密钥只从环境读取，不记录、不写入配置。官方 API 说明：https://github.com/yetone/magpie/blob/main/docs/reference.md
