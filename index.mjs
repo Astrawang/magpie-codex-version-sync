@@ -5,7 +5,7 @@ import { join, dirname, resolve } from 'node:path';
 
 import { startService } from './service.mjs';
 
-const VERSION = '0.2.1';
+const VERSION = '0.2.2';
 const REGISTRY = 'https://registry.npmjs.org/@openai%2fcodex/latest';
 const INTERVAL = 6 * 60 * 60 * 1000;
 const log = (...args) => console.log('[codex-sync]', ...args);
