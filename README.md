@@ -65,6 +65,16 @@ Fixes stale Codex model lists caused by outdated client-version metadata in dedi
 
 For Magpie v0.1.4348; this is a compatibility workaround, not a real model cache or an official configuration API. Do not share the cache directory with an actual Codex CLI. Existing caches with model data or extra fields are left untouched during normal use. No entitlement changes, automatic provider refresh, or guaranteed protocol compatibility. Checks on plugin startup and every six hours while the host remains active. Reload using your existing installation method and inspect the logs above.
 
+## 不用插件即可先保护会话：Stays = Strict
+
+最新 Magpie 已有 **Stays: Strict（严格）**。按 [Magpie 官方 group CLI](https://github.com/yetone/magpie/blob/main/internal/cli/groups_cli.go) 的定义，它会把已建立的会话固定在之前回答的账号或密钥上，即使该账号休眠、用尽额度、超过用量上限，仍不会为了这些原因迁移到其他账号，而是把错误返回客户端。可在**路由组**编辑界面将 Stays/保持方式设为 Strict/严格；也可对**已有路由组**运行：
+
+```bash
+magpie group set <group-id> stays=strict
+```
+
+务必换成实际 group ID；当你直接使用 Codex 订阅的供应商而非路由组时，要核对供应商自己的 Affinity/Stays 设置，并在实际会话中验证。该配置不是“只在 VPN 断网时保护”：**真实额度耗尽也不会自动切换**，还可能出现供应商安全拒绝时的例外（[源码说明](https://github.com/yetone/magpie/blob/main/internal/provider/group.go)）。不会让断开的网络自动恢复、也不能保证已过期的服务器端缓存仍然命中。需要“网络异常才固定、真实账号失败才自动切号”的策略，仍需核心级故障分类扩展。
+
 ## 网络故障诊断（v0.2.2，实验性，只读）
 
 新增 `affinity-guard.gateway.mjs`，通过 Magpie Gateway Middleware 的 `onUsage(row, options)` 观察用量记录中可用的 HTTP 状态和错误类型，把 502/503/504、EOF、超时、连接重置等标记为 **疑似传输/上游问题**；401/403、429、额度耗尽等分别归类。日志以 `[affinity-guard] diagnostic only:` 开头，默认每个 provider/model/错误类别每分钟首次及每 10 次输出一次，避免持续刷屏，不记录原始错误文本、会话、提示词和账号密钥。
