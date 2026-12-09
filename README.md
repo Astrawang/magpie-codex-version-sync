@@ -93,3 +93,9 @@ magpie group set <group-id> stays=strict
 
 - 0.2.0: Replace CLI downloads with client-version metadata synchronization; add cache protection and offline tests.
 - 0.1.x: Original CLI download implementation, now superseded.
+
+## v0.2.3 动态 Strict 实验功能（默认关闭）
+
+仅适合两个启用的 Codex 账号、单会话实验。设置插件选项 `dynamicAffinity: true` 和实际本地管理地址 `affinityAdminURL: http://127.0.0.1:3425`，在插件宿主环境设置 `MAGPIE_AFFINITY_ADMIN_KEY`（有管理权限的 gateway key，不要提交到仓库）。使用官方 /v1/magpie/admin API。每 15 秒检查一次，默认严格；只有当前登录账号的两分钟内额度快照明确达到 100%，且另一个账号有额度，才临时切换为 session 模式约 5 秒，然后恢复 strict。每个耗尽窗口只尝试一次。未知、过期、延迟或错误额度不触发解除。不会主动发送模型请求或重放请求。
+
+**限制：** 登录账号不等于每个会话绑定的账号；无法确认迁移成功，窗口内所有会话均可能切换；网络可能在窗口中断开；宿主退出或管理接口故障可能使 session 模式残留。关闭插件后请手动检查并恢复 Strict。仅在明确接受这些风险后启用。未在真实 Magpie 环境验证，不是完整的条件式 Strict。不会修改登录自动切换设置。插件启动后会接管 Codex 供应商的亲和设置，不适用于路由组。管理密钥只从环境读取，不记录、不写入配置。官方 API 说明：https://github.com/yetone/magpie/blob/main/docs/reference.md
