@@ -1,6 +1,6 @@
 {
   "name": "magpie-codex-version-sync",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "type": "module",
   "main": "./index.mjs",
   "description": "Synchronize Codex version metadata and provide read-only transport-failure diagnostics for Magpie.",
@@ -24,7 +24,9 @@
       "affinityDiagnostics": true,
       "affinityNetworkOnly": false,
       "affinityLogWindowMs": 60000,
-      "affinityLogEvery": 10
+      "affinityLogEvery": 10,
+      "dynamicAffinity": false,
+      "affinityAdminURL": "http://127.0.0.1:3425"
     },
     "middleware": "./affinity-guard.gateway.mjs"
   }
