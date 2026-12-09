@@ -1,4 +1,4 @@
-# Codex Version Sync
+# Codex Version Sync + Affinity Guard Diagnostics
 
 修复 Magpie Docker 部署中因 Codex 客户端版本信息滞后导致的新模型不显示、模型列表无法及时更新的问题。
 
@@ -26,7 +26,7 @@ Magpie v0.1.4348 会读取 `$CODEX_HOME/models_cache.json`（未设置 CODEX_HOM
 
 ## 安装 / 更新
 
-已有用户：先停用 v0.1.x，确认旧后台下载停止，通过原插件安装方式更新至 v0.2.1 并重新加载。若通过本地目录安装，执行 git pull --ff-only 后将更新后的整个插件目录（包括新增 service.mjs 和 page.js）复制至实际插件目录，再重新加载。
+已有用户：先停用 v0.1.x，确认旧后台下载停止，通过原插件安装方式更新至 v0.2.2 并重新加载。若通过本地目录安装，执行 git pull --ff-only 后将更新后的整个插件目录（包括新增 service.mjs 和 page.js）复制至实际插件目录，再重新加载。
 
 新用户：克隆仓库，将目录复制到 Magpie 容器内（例如 /config/codex-version-sync），在 Magpie 插件管理中按本地目录安装。路径及容器名称以实际部署为准。
 
@@ -65,7 +65,19 @@ Fixes stale Codex model lists caused by outdated client-version metadata in dedi
 
 For Magpie v0.1.4348; this is a compatibility workaround, not a real model cache or an official configuration API. Do not share the cache directory with an actual Codex CLI. Existing caches with model data or extra fields are left untouched during normal use. No entitlement changes, automatic provider refresh, or guaranteed protocol compatibility. Checks on plugin startup and every six hours while the host remains active. Reload using your existing installation method and inspect the logs above.
 
+## 网络故障诊断（v0.2.2，实验性，只读）
+
+新增 `affinity-guard.gateway.mjs`，通过 Magpie Gateway Middleware 的 `onUsage(row, options)` 观察用量记录中可用的 HTTP 状态和错误类型，把 502/503/504、EOF、超时、连接重置等标记为 **疑似传输/上游问题**；401/403、429、额度耗尽等分别归类。日志以 `[affinity-guard] diagnostic only:` 开头，默认每个 provider/model/错误类别每分钟首次及每 10 次输出一次，避免持续刷屏，不记录原始错误文本、会话、提示词和账号密钥。
+
+**重要：这是诊断阶段，并非已经实现账号亲和保护。** Magpie 当前公开的 Gateway Middleware `onAccount` 只能跳过候选账号，`strategies` 只能排序；`onUsage` 在请求完成后异步收到脱敏统计记录，无法获取 session id 或阻止已有的账号失败熔断与故障转移。因此本插件**不会阻止切换账号、不会保留/恢复 Session Affinity 映射，也不能保证缓存命中**。根治需要 Magpie 核心额外开放失败策略接口，或另行维护上游源码补丁；见 [亲和保护核心改造设计](AFFINITY_GUARD_CORE.md)。
+
+此插件仍保留原有版本同步和网页功能。安装更新后，在 Magpie 插件列表检查此插件是否显示 middleware 已加载，并确认上游内置的 middleware 插件已启用；失败日志可通过 `docker logs` 检查。如需关闭诊断，在插件选项中设置 `affinityDiagnostics: false`（不会影响版本同步）。`affinityNetworkOnly: true` 可只输出疑似传输异常。默认配置为 `affinityLogWindowMs: 60000`、`affinityLogEvery: 10`。插件 `magpie.options` 值是安装编辑器示例，实际生效值取决于 Magpie 的 plugins.json。
+
+需要最新版 Magpie Gateway Middleware / onUsage 接口；旧版（如文中历史验证使用的 v0.1.4348）可能不支持。此功能尚未进行真实 VPN 断线场景的 Magpie 集成验证。
+
 ## Changelog
+
+- 0.2.2: Add read-only gateway transport failure diagnostics and core-change design. **Does not modify account failover.**
 
 - 0.2.1: Live status page, manual sync, timestamps and loopback-only status service.
 
